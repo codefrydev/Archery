@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>2D Archery Game - Wind & Physics</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            overscroll-behavior: none;
+            touch-action: none; /* Prevents pull-to-refresh and swiping on mobile */
+            background-color: #0f172a;
+        }
+        #game-container {
+            width: 100%;
+            max-width: 900px;
+            aspect-ratio: 16 / 9;
+            position: relative;
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            border-radius: 12px;
+            background: linear-gradient(to bottom, #87CEEB 0%, #e0f6ff 60%, #8b5a2b 60%, #5c3a21 100%);
+        }
+        .hud-text {
+            text-shadow: 1px 1px 3px rgba(0,0,0,0.8);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-2 md:p-6 font-sans text-white">
+
+    <div class="w-full max-w-[900px] mb-3 flex justify-between items-end">
+        <div>
+            <h1 class="text-3xl font-bold text-yellow-400 drop-shadow-md tracking-wider">BULLSEYE</h1>
+            <p class="text-sm text-gray-300">Physics Archery Simulator</p>
+        </div>
+        <div class="flex gap-2 items-center">
+            <button id="help-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold w-9 h-9 rounded-full shadow transition flex justify-center items-center text-lg" title="How to Play">
+                ?
+            </button>
+            <button id="reset-btn" class="bg-red-600 hover:bg-red-700 text-white text-sm font-bold py-2 px-4 rounded shadow transition">
+                Reset Game
+            </button>
+        </div>
+    </div>
+
+    <!-- Stats Dashboard (Moved completely OUTSIDE the game canvas) -->
+    <div class="w-full max-w-[900px] mb-3 bg-gray-800 rounded-xl border border-gray-700 shadow-md p-3 flex justify-between items-center">
+        <!-- Left Stats -->
+        <div class="flex flex-row gap-4 sm:gap-8">
+            <div class="flex flex-col justify-center">
+                <span class="text-gray-400 text-[10px] sm:text-xs uppercase font-bold tracking-widest block">Score</span>
+                <span id="score-display" class="text-2xl sm:text-3xl font-black text-white leading-none mt-1">0</span>
+            </div>
+            <div class="flex flex-col justify-center">
+                <span class="text-gray-400 text-[10px] sm:text-xs uppercase font-bold tracking-widest block">Arrows</span>
+                <div id="arrows-display" class="mt-1 text-yellow-400 text-sm sm:text-xl font-bold leading-tight max-w-[120px] sm:max-w-none break-words">
+                    10
+                </div>
+            </div>
+        </div>
+
+        <!-- Wind Indicator -->
+        <div class="flex flex-col items-center min-w-[70px] sm:min-w-[100px] bg-gray-900/80 px-4 py-2 rounded-lg border border-gray-700 shadow-inner">
+            <span class="text-gray-400 text-[10px] sm:text-xs uppercase font-bold tracking-widest block mb-1">Wind</span>
+            <div class="flex items-center gap-1 sm:gap-2">
+                <span id="wind-arrow" class="text-xl sm:text-2xl font-bold text-blue-300 transform transition-transform duration-300 leading-none">→</span>
+                <span id="wind-speed" class="text-xl sm:text-2xl font-bold text-white leading-none">0</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Game Area -->
+    <div id="game-container" class="w-full max-w-[900px] bg-gray-800 rounded-xl border-4 border-gray-700 shadow-2xl relative">
+        
+        <!-- Floating Message -->
+        <div id="message-overlay" class="absolute inset-0 flex items-center justify-center pointer-events-none opacity-0 transition-opacity duration-300 z-20">
+            <div class="bg-black/80 px-8 py-4 rounded-full text-3xl font-black text-yellow-400 tracking-wider backdrop-blur-sm shadow-2xl scale-50 transition-transform duration-300" id="message-text">
+                BULLSEYE! +10
+            </div>
+        </div>
+
+        <canvas id="game-canvas" width="1600" height="900"></canvas>
+    </div>
+
+    <!-- Help Modal (Hidden by default) -->
+    <div id="help-modal" class="fixed inset-0 bg-black/80 flex items-center justify-center z-50 hidden backdrop-blur-sm px-4">
+        <div class="bg-gray-800 p-6 rounded-xl shadow-2xl border border-gray-700 max-w-md w-full relative">
+            <button id="close-help-btn" class="absolute top-3 right-3 text-gray-400 hover:text-white text-xl font-bold w-8 h-8 flex items-center justify-center rounded-full bg-gray-700/50 hover:bg-gray-600 transition">×</button>
+            <h3 class="text-2xl font-bold text-yellow-400 mb-4 tracking-wide">How to Play</h3>
+            <ul class="text-sm sm:text-base text-gray-300 space-y-3">
+                <li class="flex items-start gap-2"><span class="text-xl">🎯</span> <span><strong>Aim & Shoot:</strong> Touch/Click anywhere on the screen, drag backward to pull the bow, and release!</span></li>
+                <li class="flex items-start gap-2"><span class="text-xl">🌬️</span> <span><strong>Watch the Wind:</strong> The wind changes every shot and affects your arrow's curve.</span></li>
+                <li class="flex items-start gap-2"><span class="text-xl">🎯</span> <span><strong>Target:</strong> Yellow (10), Red (8), Blue (6), Black (4), White (2).</span></li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        
+        // UI Elements
+        const scoreEl = document.getElementById('score-display');
+        const arrowsEl = document.getElementById('arrows-display');
+        const windSpeedEl = document.getElementById('wind-speed');
+        const windArrowEl = document.getElementById('wind-arrow');
+        const messageOverlay = document.getElementById('message-overlay');
+        const messageText = document.getElementById('message-text');
+        
+        // Game Constants
+        const WIDTH = 1600;
+        const HEIGHT = 900;
+        const GRAVITY = 0.15;
+        const GROUND_Y = HEIGHT * 0.6; // 60% down the screen
+        const MAX_PULL = 200;
+        const POWER_MULTIPLIER = 0.18;
+        
+        // Game State
+        let score = 0;
+        let arrowsLeft = 10;
+        let wind = 0; // Negative = left, Positive = right
+        let isAiming = false;
+        let isGameOver = false;
+        
+        let dragStart = { x: 0, y: 0 };
+        let dragCurrent = { x: 0, y: 0 };
+        
+        let arrows = []; // History of stuck arrows
+        let currentArrow = null; // The arrow currently loaded or flying
+        let floatingTexts = [];
+
+        // --- ENTITIES ---
+
+        const bow = {
+            x: 200,
+            y: GROUND_Y - 150,
+            height: 180,
+            width: 40
+        };
+
+        const target = {
+            x: WIDTH - 200,
+            y: GROUND_Y - 180,
+            height: 300,
+            width: 20,
+            moveSpeed: 0,
+            direction: 1
+        };
+
+        class Arrow {
+            constructor(x, y) {
+                // Pos represents the TIP of the arrow
+                this.x = x;
+                this.y = y;
+                this.vx = 0;
+                this.vy = 0;
+                this.angle = 0;
+                this.length = 120;
+                this.isFlying = false;
+                this.isStuck = false;
+                this.stuckOffset = { x: 0, y: 0, angle: 0 }; // Relative to target
+                this.hitScore = 0;
+            }
+
+            update() {
+                if (this.isStuck) {
+                    // Move with target if it's stuck
+                    this.x = target.x + this.stuckOffset.x;
+                    this.y = target.y + this.stuckOffset.y;
+                    this.angle = this.stuckOffset.angle;
+                    return;
+                }
+
+                if (!this.isFlying) return;
+
+                // Physics
+                let prevX = this.x;
+                let prevY = this.y;
+
+                this.vy += GRAVITY;
+                this.vx += wind * 0.005; // Wind effect on velocity
+                
+                // Angle follows velocity
+                this.angle = Math.atan2(this.vy, this.vx);
+                
+                this.x += this.vx;
+                this.y += this.vy;
+
+                // --- Collision Detection (Raycast from prev tip to current tip) ---
+                if (prevX <= target.x && this.x >= target.x) {
+                    // Interpolate to find exact Y when X crossed the target face
+                    let t = (target.x - prevX) / (this.x - prevX);
+                    let hitY = prevY + t * (this.y - prevY);
+                    
+                    // Check if hitY is within target height
+                    if (hitY >= target.y - target.height/2 && hitY <= target.y + target.height/2) {
+                        this.x = target.x;
+                        this.y = hitY;
+                        this.isFlying = false;
+                        this.isStuck = true;
+                        
+                        // Save relative offset so it moves with the target
+                        this.stuckOffset.x = 0;
+                        this.stuckOffset.y = hitY - target.y;
+                        this.stuckOffset.angle = this.angle;
+
+                        calculateScore(hitY);
+                        spawnNextArrow();
+                        return;
+                    }
+                }
+
+                // Hit ground or out of bounds
+                if (this.y >= GROUND_Y || this.x > WIDTH + 100 || this.x < -100) {
+                    this.isFlying = false;
+                    this.isStuck = true; // Stick in ground
+                    
+                    if (this.y >= GROUND_Y) {
+                        this.y = GROUND_Y;
+                    }
+                    spawnNextArrow();
+                }
+            }
+
+            draw() {
+                let tailX = this.x - Math.cos(this.angle) * this.length;
+                let tailY = this.y - Math.sin(this.angle) * this.length;
+
+                ctx.save();
+                ctx.lineCap = "round";
+                
+                // Shaft
+                ctx.beginPath();
+                ctx.moveTo(tailX, tailY);
+                ctx.lineTo(this.x, this.y);
+                ctx.strokeStyle = '#deb887'; // Wood color
+                ctx.lineWidth = 4;
+                ctx.stroke();
+
+                // Fletching (Feathers)
+                ctx.translate(tailX, tailY);
+                ctx.rotate(this.angle);
+                
+                ctx.fillStyle = '#ff4444'; // Red feathers
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(20, -8);
+                ctx.lineTo(25, 0);
+                ctx.fill();
+                
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(20, 8);
+                ctx.lineTo(25, 0);
+                ctx.fill();
+
+                // Arrowhead
+                ctx.translate(this.length, 0); // Move to tip
+                ctx.fillStyle = '#9ca3af'; // Metal
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(-15, -6);
+                ctx.lineTo(-10, 0);
+                ctx.lineTo(-15, 6);
+                ctx.fill();
+
+                ctx.restore();
+            }
+        }
+
+        // --- GAME LOGIC ---
+
+        function initGame() {
+            score = 0;
+            arrowsLeft = 10;
+            arrows = [];
+            isGameOver = false;
+            target.moveSpeed = 0; // Target doesn't move initially
+            updateUI();
+            setWind();
+            spawnNextArrow();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function spawnNextArrow() {
+            if (currentArrow && currentArrow.isStuck) {
+                arrows.push(currentArrow);
+            }
+
+            if (arrowsLeft <= 0) {
+                isGameOver = true;
+                showMainMessage("GAME OVER! Score: " + score);
+                return;
+            }
+
+            // Load new arrow on the bow
+            currentArrow = new Arrow(bow.x, bow.y);
+            isAiming = false;
+            setWind();
+        }
+
+        function setWind() {
+            // Random wind between -15 and 15
+            wind = Math.floor(Math.random() * 31) - 15;
+            windSpeedEl.innerText = Math.abs(wind);
+            
+            if (wind < 0) {
+                windArrowEl.style.transform = 'rotate(180deg)';
+                windArrowEl.className = 'text-2xl font-bold text-red-400 transform transition-transform duration-300';
+            } else if (wind > 0) {
+                windArrowEl.style.transform = 'rotate(0deg)';
+                windArrowEl.className = 'text-2xl font-bold text-green-400 transform transition-transform duration-300';
+            } else {
+                windArrowEl.style.transform = 'rotate(90deg)';
+                windArrowEl.className = 'text-2xl font-bold text-gray-400 transform transition-transform duration-300';
+            }
+        }
+
+        function calculateScore(hitY) {
+            // Distance from center of target
+            let dist = Math.abs(hitY - target.y);
+            let points = 0;
+            let msg = "";
+
+            // Target has 5 rings, total height = 300, radius = 150
+            // Rings: 30px per ring
+            if (dist <= 30) { points = 10; msg = "BULLSEYE! +10"; }
+            else if (dist <= 60) { points = 8; msg = "GREAT! +8"; }
+            else if (dist <= 90) { points = 6; msg = "GOOD! +6"; }
+            else if (dist <= 120) { points = 4; msg = "OK! +4"; }
+            else if (dist <= 150) { points = 2; msg = "PHEW! +2"; }
+
+            if (points > 0) {
+                score += points;
+                showFloatingText(msg, target.x, hitY, points === 10 ? '#fbbf24' : '#ffffff');
+                
+                // Increase difficulty: make target move if score > 30
+                if (score > 30 && target.moveSpeed === 0) target.moveSpeed = 1;
+                if (score > 70) target.moveSpeed = 2;
+                if (score > 120) target.moveSpeed = 3.5;
+            }
+            updateUI();
+        }
+
+        function updateUI() {
+            scoreEl.innerText = score;
+            arrowsEl.innerText = "🏹".repeat(arrowsLeft) || "0";
+        }
+
+        function showMainMessage(msg) {
+            messageText.innerText = msg;
+            messageOverlay.classList.remove('opacity-0');
+            messageText.classList.remove('scale-50');
+            messageText.classList.add('scale-100');
+            
+            if (!isGameOver) {
+                setTimeout(() => {
+                    messageOverlay.classList.add('opacity-0');
+                    messageText.classList.remove('scale-100');
+                    messageText.classList.add('scale-50');
+                }, 1500);
+            }
+        }
+
+        function showFloatingText(text, x, y, color) {
+            floatingTexts.push({
+                text: text,
+                x: x,
+                y: y,
+                life: 60,
+                color: color
+            });
+        }
+
+        // --- INPUT HANDLING ---
+
+        function getMousePos(e) {
+            let rect = canvas.getBoundingClientRect();
+            let clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            let clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            
+            // Scale based on internal canvas resolution
+            let scaleX = WIDTH / rect.width;
+            let scaleY = HEIGHT / rect.height;
+
+            return {
+                x: (clientX - rect.left) * scaleX,
+                y: (clientY - rect.top) * scaleY
+            };
+        }
+
+        function onDown(e) {
+            if (isGameOver || (currentArrow && currentArrow.isFlying)) return;
+            isAiming = true;
+            let pos = getMousePos(e);
+            dragStart = pos;
+            dragCurrent = pos;
+        }
+
+        function onMove(e) {
+            if (!isAiming) return;
+            dragCurrent = getMousePos(e);
+        }
+
+        function onUp(e) {
+            if (!isAiming) return;
+            isAiming = false;
+
+            let dx = dragCurrent.x - dragStart.x;
+            let dy = dragCurrent.y - dragStart.y;
+            let pullDist = Math.hypot(dx, dy);
+
+            // Only shoot if pulled enough
+            if (pullDist > 20) {
+                // Direction is opposite of drag
+                let angle = Math.atan2(-dy, -dx);
+                let power = Math.min(pullDist, MAX_PULL) * POWER_MULTIPLIER;
+
+                currentArrow.vx = Math.cos(angle) * power;
+                currentArrow.vy = Math.sin(angle) * power;
+                currentArrow.isFlying = true;
+                arrowsLeft--;
+                updateUI();
+            } else {
+                // Snap back
+                currentArrow.x = bow.x;
+                currentArrow.y = bow.y;
+                currentArrow.angle = 0;
+            }
+        }
+
+        canvas.addEventListener('mousedown', onDown);
+        canvas.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+
+        canvas.addEventListener('touchstart', onDown, {passive: false});
+        canvas.addEventListener('touchmove', (e) => { e.preventDefault(); onMove(e); }, {passive: false});
+        window.addEventListener('touchend', onUp);
+
+        document.getElementById('reset-btn').addEventListener('click', initGame);
+
+        // Modal Logic
+        const helpBtn = document.getElementById('help-btn');
+        const helpModal = document.getElementById('help-modal');
+        const closeHelpBtn = document.getElementById('close-help-btn');
+
+        helpBtn.addEventListener('click', () => helpModal.classList.remove('hidden'));
+        closeHelpBtn.addEventListener('click', () => helpModal.classList.add('hidden'));
+        
+        // Close modal when clicking outside of the box
+        helpModal.addEventListener('click', (e) => {
+            if (e.target === helpModal) helpModal.classList.add('hidden');
+        });
+
+        // --- DRAWING & RENDER LOOP ---
+
+        function drawScenery() {
+            // Sky gradient is handled by CSS, we draw the ground
+            
+            // Far mountains
+            ctx.fillStyle = '#4a5568';
+            ctx.beginPath();
+            ctx.moveTo(0, GROUND_Y);
+            ctx.lineTo(300, GROUND_Y - 200);
+            ctx.lineTo(700, GROUND_Y);
+            ctx.lineTo(1200, GROUND_Y - 300);
+            ctx.lineTo(WIDTH, GROUND_Y - 100);
+            ctx.lineTo(WIDTH, GROUND_Y);
+            ctx.fill();
+
+            // Ground
+            ctx.fillStyle = '#2d3748';
+            ctx.fillRect(0, GROUND_Y, WIDTH, HEIGHT - GROUND_Y);
+            
+            // Grass line
+            ctx.fillStyle = '#48bb78';
+            ctx.fillRect(0, GROUND_Y, WIDTH, 20);
+        }
+
+        function drawTarget() {
+            // Target Stand
+            ctx.fillStyle = '#8b4513'; // Brown wood
+            ctx.fillRect(target.x - 10, target.y + target.height/2, 20, GROUND_Y - (target.y + target.height/2));
+            // Stand legs
+            ctx.beginPath();
+            ctx.moveTo(target.x, GROUND_Y - 50);
+            ctx.lineTo(target.x - 40, GROUND_Y);
+            ctx.lineTo(target.x - 20, GROUND_Y);
+            ctx.lineTo(target.x, GROUND_Y - 30);
+            ctx.fill();
+            
+            ctx.beginPath();
+            ctx.moveTo(target.x, GROUND_Y - 50);
+            ctx.lineTo(target.x + 40, GROUND_Y);
+            ctx.lineTo(target.x + 20, GROUND_Y);
+            ctx.lineTo(target.x, GROUND_Y - 30);
+            ctx.fill();
+
+            // Target Face (Side View, segmented vertical rectangle)
+            const colors = ['#ffffff', '#000000', '#3b82f6', '#ef4444', '#fbbf24'];
+            const bandHeight = target.height / 10; // 5 colors, symmetric = 10 bands
+            
+            ctx.save();
+            ctx.translate(target.x, target.y - target.height/2);
+
+            for (let i = 0; i < 5; i++) {
+                ctx.fillStyle = colors[i];
+                // Top half
+                ctx.fillRect(-10, i * bandHeight, 20, bandHeight);
+                // Bottom half
+                ctx.fillRect(-10, target.height - (i + 1) * bandHeight, 20, bandHeight);
+            }
+            
+            ctx.restore();
+        }
+
+        function drawBowAndAim() {
+            let bowTipX = bow.x;
+            let bowTipY = bow.y;
+            let pullOffsetX = 0;
+            let pullOffsetY = 0;
+
+            if (isAiming) {
+                let dx = dragStart.x - dragCurrent.x;
+                let dy = dragStart.y - dragCurrent.y;
+                let pullDist = Math.hypot(dx, dy);
+                let angle = Math.atan2(dy, dx);
+                
+                let actualPull = Math.min(pullDist, MAX_PULL);
+                
+                pullOffsetX = -Math.cos(angle) * actualPull * 0.5; // String pulls back
+                pullOffsetY = -Math.sin(angle) * actualPull * 0.5;
+
+                // Update loaded arrow position & angle visually before flying
+                if (currentArrow && !currentArrow.isFlying) {
+                    currentArrow.angle = angle;
+                    currentArrow.x = bow.x - Math.cos(angle) * actualPull * 0.5 + Math.cos(angle)*currentArrow.length;
+                    currentArrow.y = bow.y - Math.sin(angle) * actualPull * 0.5 + Math.sin(angle)*currentArrow.length;
+                }
+
+                // Draw Trajectory Dots (Aim Assist)
+                drawTrajectory(angle, actualPull * POWER_MULTIPLIER);
+            }
+
+            // Draw Bow Curve
+            ctx.strokeStyle = '#d97706'; // Golden brown
+            ctx.lineWidth = 12;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(bow.x, bow.y - bow.height/2);
+            ctx.quadraticCurveTo(bow.x + bow.width + (isAiming ? pullOffsetX*0.2 : 0), bow.y, bow.x, bow.y + bow.height/2);
+            ctx.stroke();
+
+            // Draw String
+            ctx.strokeStyle = '#f3f4f6';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(bow.x, bow.y - bow.height/2);
+            if (isAiming) {
+                ctx.lineTo(bow.x + pullOffsetX, bow.y + pullOffsetY);
+            } else {
+                ctx.lineTo(bow.x - 20, bow.y); // Idle string tension
+            }
+            ctx.lineTo(bow.x, bow.y + bow.height/2);
+            ctx.stroke();
+        }
+
+        function drawTrajectory(angle, power) {
+            let tx = currentArrow.x - Math.cos(angle)*currentArrow.length; // Start from tail
+            let ty = currentArrow.y - Math.sin(angle)*currentArrow.length;
+            let tvx = Math.cos(angle) * power;
+            let tvy = Math.sin(angle) * power;
+
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+            // Simulate future frames
+            for (let i = 0; i < 40; i++) {
+                tvy += GRAVITY;
+                tvx += wind * 0.005;
+                tx += tvx;
+                ty += tvy;
+
+                if (i % 3 === 0) { // Draw every 3rd step
+                    ctx.beginPath();
+                    ctx.arc(tx, ty, 3, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                if (ty >= GROUND_Y || tx >= target.x) break;
+            }
+        }
+
+        function gameLoop() {
+            ctx.clearRect(0, 0, WIDTH, HEIGHT);
+
+            // Update Target movement
+            if (target.moveSpeed > 0) {
+                target.y += target.moveSpeed * target.direction;
+                // Bounce constraints
+                let minY = target.height/2 + 50;
+                let maxY = GROUND_Y - target.height/2 - 50;
+                if (target.y > maxY) { target.y = maxY; target.direction = -1; }
+                if (target.y < minY) { target.y = minY; target.direction = 1; }
+            }
+
+            // Update Entities
+            if (currentArrow) currentArrow.update();
+            arrows.forEach(a => a.update());
+
+            // Draw Background & World
+            drawScenery();
+            drawTarget();
+            
+            // Draw Stuck Arrows
+            arrows.forEach(a => a.draw());
+            
+            // Draw Bow & Aim
+            drawBowAndAim();
+
+            // Draw Current Arrow
+            if (currentArrow) currentArrow.draw();
+
+            // Draw Floating Texts
+            for (let i = floatingTexts.length - 1; i >= 0; i--) {
+                let ft = floatingTexts[i];
+                ctx.fillStyle = ft.color;
+                ctx.font = "bold 32px sans-serif";
+                ctx.textAlign = "center";
+                ctx.shadowColor = "black";
+                ctx.shadowBlur = 4;
+                ctx.fillText(ft.text, ft.x, ft.y);
+                ctx.shadowBlur = 0; // reset
+                
+                ft.y -= 2; // Float up
+                ft.life--;
+                if (ft.life <= 0) floatingTexts.splice(i, 1);
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start Game
+        initGame();
+
+    </script>
+</body>
+</html>
